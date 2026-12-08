@@ -179,6 +179,8 @@ The engine runs every policy in order on every call and combines the results:
 
 A policy that throws, returns a Promise, or returns anything that is not a valid decision counts as a deny, with code `POLICY_ERROR`. Policies are synchronous so that nobody can put network calls or model calls in the decision path.
 
+Policies receive a deep-frozen copy of the validated input, so a buggy policy cannot change what the tool receives. Policy reasons are shown to the planning model when a call is denied, so the built-in policies never put argument values, recipients or reader lists in their reasons. Custom policies should follow the same rule. The confirmation handler receives the full details.
+
 If `policies` is omitted, the session uses `[trustedAction(), noExfiltration()]`. Passing `[]` turns policies off, which is allowed for testing and recorded in every audit record by the absence of evaluations.
 
 ### 5.3 Built-in policies
@@ -644,7 +646,7 @@ export type { StandardSchemaV1, StandardJSONSchemaV1 } from './standard-schema.j
 - **Model-caused problems never throw.** `callTool` and `extract` return a `CallResult`. An unknown tool, bad arguments, a bad reference, a policy denial or a rejected confirmation becomes `status: 'denied'`. A tool that throws becomes `status: 'error'`. The agent loop keeps running and the model sees a short, fixed message.
 - **Model views for failures contain no untrusted text.** A denial's model view is `{ "error": "denied", "code": "...", "reason": "..." }`, where the reason comes from trusted policy code. A tool failure's model view is `{ "error": "tool_failed" }`. The thrown error is in `result.error` for the host only, because its message may contain untrusted content.
 - **Host-only methods throw on bad references.** `reveal` and `resolve` throw `IfcError` with `UNKNOWN_REFERENCE`, `FOREIGN_REFERENCE` or `MALFORMED_REFERENCE`, and still write an audit record for `reveal`.
-- **Abort.** If `options.signal` aborts before `execute` starts, the call is denied with no execution. After that, the signal is passed to `execute` and the tool decides.
+- **Abort.** If `options.signal` is aborted before `execute` starts, `callTool` rejects with `signal.reason`, as `fetch` does, and the tool does not run. An abort before the decision writes no audit record. An abort after an allow decision (for example during confirmation) leaves the allow record in place. Once `execute` has started, the signal is passed to it and the tool decides. This is the one case where `callTool` rejects, and it is caused by the host, not the model.
 
 ### 7.3 Call pipeline
 

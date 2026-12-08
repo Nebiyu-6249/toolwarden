@@ -6,5 +6,5 @@
     "declaration": true,
     "newLine": "lf"
   },
-  "include": ["src"]
+  "include": ["src", "types"]
 }

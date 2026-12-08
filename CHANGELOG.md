@@ -9,3 +9,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Added
 
 - Project scaffold: build, typecheck, lint, test and package checks, and CI.
+- Label lattice: `label`, `joinLabels`, `flowsTo`, `isReadableBy`, `PUBLIC_TRUSTED` and `RESTRICTED_UNTRUSTED`.
+- Labeled values: `labeled` and `isLabeled`.
+- Tool definitions with effects, Standard Schema input, output labels and sinks: `defineTool`.
+- Deterministic policy engine with `allow`, `deny`, `confirm`, `definePolicy` and the built-in policies `trustedAction`, `noExfiltration` and `argumentIntegrity`.
+- Sessions with a context label, a confirmation hook, a frozen audit log and tool descriptions: `createSession`.
+- Typed errors: `IfcError` with stable error codes.
