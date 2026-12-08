@@ -10,6 +10,7 @@ describe('public exports', () => {
       'allow',
       'confirm',
       'createSession',
+      'defineExtractor',
       'definePolicy',
       'defineTool',
       'deny',

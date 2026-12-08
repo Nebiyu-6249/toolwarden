@@ -11,6 +11,15 @@ export {
   type ResolvedSink,
 } from './decisions.js';
 export { type ConfigErrorCode, type DenialCode, type ErrorCode, IfcError } from './errors.js';
+export {
+  defineExtractor,
+  type ExtractModel,
+  type ExtractModelRequest,
+  type ExtractOptions,
+  type Extractor,
+  type ExtractorConfig,
+  type ExtractRequest,
+} from './extract.js';
 export type { JsonValue } from './json.js';
 export { isLabeled, type Labeled, labeled } from './labeled.js';
 export {

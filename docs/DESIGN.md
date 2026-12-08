@@ -224,9 +224,17 @@ When arguments come back from the model:
 
 Tokens carry no label information. The label lives only in the session's store.
 
+Resolution details:
+
+- An argument string that is exactly one token resolves to the stored value, which may be any JSON value, with the stored label.
+- Tokens embedded in a longer string are replaced by the stored text: strings as they are, other values as JSON. The argument's label is the join of the context label and every stored label it used.
+- Tokens are resolved at any depth in the arguments, including inside arrays and nested objects.
+- Arguments that merely look like labels are plain data. The only way to attach a label to an argument is a token from this session's store.
+- `session.resolve(token)` gives host code the stored value and label without changing the context label and without an audit record, for example to show hidden content in a UI.
+
 ### 6.3 Reveal
 
-`reveal` shows hidden content to the planning model. It returns the value and joins its label into the context label. After revealing untrusted content, `trustedAction` will deny or confirm every later non-read call in the session. Reveal is available to host code as `session.reveal(token)` and to the model as the built-in tool `ifc_reveal`, which can be turned off.
+`reveal` shows hidden content to the planning model. It returns the value and joins its label into the context label. After revealing untrusted content, `trustedAction` will deny or confirm every later non-read call in the session. Reveal is available to host code as `session.reveal(token)` and to the model as the built-in tool `ifc_reveal`, which can be turned off. Every reveal writes an audit record of kind `reveal`, including failed attempts with a bad reference, which `session.reveal` reports by throwing `IfcError` with the reference code.
 
 ### 6.4 Quarantined extraction
 
@@ -239,6 +247,13 @@ Tokens carry no label information. The label lives only in the session's store.
 - Errors thrown by the model function and schema issues are not shown to the planning model, because their text may come from untrusted content.
 
 Extraction is available to host code as `session.extract(...)` and to the model as the built-in tool `ifc_extract`, when extractors are configured.
+
+Implementation details:
+
+- With several input references, the model function receives an array of their values, in order.
+- Stored values are always untrusted, so every extraction answer is untrusted and is returned to the planning model as a new reference, never in the clear. With `hideUntrusted: false` nothing is stored, so there is nothing to extract from; `ifc_extract` is still listed when configured.
+- Every extraction writes an audit record of kind `extract`. Its argument labels are `input` (the join of the input labels) and, when a question is given, `question` (the context label).
+- `defineExtractor` throws `IfcError` with code `INVALID_OPTIONS` for a malformed definition.
 
 ## 7. Public API
 

@@ -23,7 +23,7 @@ export interface AuditRecord {
   readonly kind: 'tool-call' | 'reveal' | 'extract';
   readonly tool: string;
   readonly toolCallId: string | undefined;
-  /** Undefined for an unknown tool. */
+  /** Undefined for an unknown tool and for the built-in tools `ifc_reveal` and `ifc_extract`. */
   readonly effect: Effect | undefined;
   readonly argumentLabels: Readonly<Record<string, Label>>;
   readonly contextLabel: Label;

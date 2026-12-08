@@ -9,7 +9,15 @@ import {
 } from './decisions.js';
 import { evaluatePolicies } from './engine.js';
 import { type DenialCode, IfcError } from './errors.js';
+import {
+  type ExtractOptions,
+  type ExtractorSpec,
+  type ExtractRequest,
+  extractorSpec,
+  utf8Length,
+} from './extract.js';
 import { deepFreeze, isPlainObject, type JsonValue, objectFromEntries } from './json.js';
+import { type Labeled, labeled } from './labeled.js';
 import {
   joinAll,
   joinTwo,
@@ -18,8 +26,9 @@ import {
   RESTRICTED_UNTRUSTED,
   toLabel,
 } from './labels.js';
-import { buildOutputTree } from './output.js';
+import { buildOutputTree, type OutputNode } from './output.js';
 import { noExfiltration, trustedAction } from './policies/index.js';
+import { createReferenceStore, type StoredValue } from './references.js';
 import type { Effect, Tool, ToolSpec } from './tools.js';
 import { toolSpec } from './tools.js';
 
@@ -51,8 +60,14 @@ export interface SessionOptions {
   readonly policies?: readonly Policy[];
   /** The user the agent acts for. Recorded in audit records and given to policies. */
   readonly principal?: string;
+  /** Replace untrusted output with references in the model view. Default true. */
+  readonly hideUntrusted?: boolean;
   /** Called when a policy asks for confirmation. Without it, such calls are denied. */
   readonly confirm?: ConfirmHandler;
+  /** Quarantined extraction. Without it, `ifc_extract` is not available. */
+  readonly extract?: ExtractOptions;
+  /** Expose the `ifc_reveal` tool to the planning model. Default: the value of `hideUntrusted`. */
+  readonly exposeReveal?: boolean;
   /** Starting context label. Default {@link PUBLIC_TRUSTED}, because the user's prompt is trusted. */
   readonly initialContext?: Label;
   /** Clock for audit timestamps, in epoch milliseconds. Default `Date.now`. */
@@ -62,9 +77,9 @@ export interface SessionOptions {
 /** Per-call options. */
 export interface CallOptions {
   /**
-   * Aborts the call. If it is aborted before the tool runs, `callTool`
-   * rejects with `signal.reason` and the tool does not run. Once the tool is
-   * running, the signal is passed to it and the tool decides.
+   * Aborts the call. If it is aborted before the tool runs, the call rejects
+   * with `signal.reason` and the tool does not run. Once the tool is running,
+   * the signal is passed to it and the tool decides.
    */
   readonly signal?: AbortSignal;
   /** The model's tool call id, copied into the execute context and the audit record. */
@@ -75,7 +90,7 @@ export interface CallOptions {
 export interface CallOk {
   readonly status: 'ok';
   readonly tool: string;
-  /** Send exactly this back to the model. */
+  /** Send exactly this back to the model. Untrusted parts are replaced with references. */
   readonly modelView: JsonValue;
   readonly audit: AuditRecord;
   /** Full output for host code, with labeled wrappers removed. Do not show it to the model. */
@@ -107,7 +122,7 @@ export interface CallFailed {
   readonly error: unknown;
 }
 
-/** The outcome of {@link Session.callTool}. */
+/** The outcome of {@link Session.callTool} and {@link Session.extract}. */
 export type CallResult = CallOk | CallDenied | CallFailed;
 
 /** A model-facing description of a tool. Frozen. */
@@ -120,10 +135,10 @@ export interface ToolDescription {
 
 /**
  * One agent conversation. All state, including the context label, the audit
- * log and stored values, lives on the session.
+ * log and the reference store, lives on the session.
  */
 export interface Session {
-  /** Random identifier of this session. */
+  /** Random identifier of this session. It also tags every reference token. */
   readonly id: string;
   /** Current context label: the join of everything the planning model has seen. */
   readonly contextLabel: Label;
@@ -133,7 +148,8 @@ export interface Session {
   /**
    * Check one tool call from the model and run it if every policy allows it.
    * Never throws for problems caused by the model: unknown tools, bad
-   * arguments and denials are returned as results.
+   * arguments, bad references and denials are returned as results. The
+   * built-in tools `ifc_reveal` and `ifc_extract` are handled here too.
    */
   callTool(name: string, args: unknown, options?: CallOptions): Promise<CallResult>;
 
@@ -145,7 +161,32 @@ export interface Session {
    */
   observe(label: Label): void;
 
-  /** Model-facing descriptions of every tool. */
+  /**
+   * Show hidden content to the planning model: returns the value and joins
+   * its label into the context label. Writes an audit record.
+   *
+   * @throws IfcError with code `UNKNOWN_REFERENCE`, `FOREIGN_REFERENCE` or
+   * `MALFORMED_REFERENCE`.
+   */
+  reveal(reference: string): Labeled<JsonValue>;
+
+  /**
+   * Run a registered extractor on hidden content with the quarantined model.
+   * The answer is stored as a new reference, labeled with the join of the
+   * input labels and the context label.
+   */
+  extract(request: ExtractRequest, options?: CallOptions): Promise<CallResult>;
+
+  /**
+   * Read hidden content for host code, for example to show it in a UI. Does
+   * not change the context label and writes no audit record.
+   *
+   * @throws IfcError with code `UNKNOWN_REFERENCE`, `FOREIGN_REFERENCE` or
+   * `MALFORMED_REFERENCE`.
+   */
+  resolve(reference: string): Labeled<JsonValue>;
+
+  /** Model-facing descriptions of every tool, including enabled built-ins. */
   describeTools(): readonly ToolDescription[];
 }
 
@@ -153,6 +194,9 @@ const EMPTY_LABELS: Readonly<Record<string, Label>> = Object.freeze({});
 const NO_EVALUATIONS: readonly PolicyEvaluation[] = Object.freeze([]);
 const BASE32 = 'abcdefghijklmnopqrstuvwxyz234567';
 const MAX_RECORDED_NAME = 256;
+const DEFAULT_MAX_OUTPUT_BYTES = 4096;
+const REVEAL_TOOL = 'ifc_reveal';
+const EXTRACT_TOOL = 'ifc_extract';
 
 function newSessionId(): string {
   const cryptoApi = (
@@ -188,6 +232,40 @@ function frozenCopy(value: unknown): unknown {
 
 function invalidOptions(message: string): never {
   throw new IfcError('INVALID_OPTIONS', message);
+}
+
+/** Validate a value with a Standard Schema. Throwing and malformed results count as invalid. */
+async function validateWith(
+  schema: ToolSpec['input'],
+  value: unknown,
+): Promise<{ readonly ok: true; readonly value: unknown } | { readonly ok: false }> {
+  try {
+    let result: unknown = schema['~standard'].validate(value);
+    if (isThenable(result)) {
+      result = await result;
+    }
+    if (typeof result === 'object' && result !== null && !(result as { issues?: unknown }).issues) {
+      return { ok: true, value: (result as { value?: unknown }).value };
+    }
+  } catch {
+    // Fall through: a validator that throws rejects the value.
+  }
+  return { ok: false };
+}
+
+/** Parse the arguments of a built-in tool without resolving references. */
+function builtinArguments(raw: unknown): Record<string, unknown> | undefined {
+  let parsed = raw;
+  if (typeof raw === 'string') {
+    try {
+      parsed = JSON.parse(raw);
+    } catch {
+      return undefined;
+    }
+  } else if (raw === undefined || raw === null) {
+    parsed = {};
+  }
+  return isPlainObject(parsed) ? parsed : undefined;
 }
 
 type SinkOutcome =
@@ -275,7 +353,100 @@ function standardJsonSchema(schema: unknown): Readonly<Record<string, unknown>> 
   }
 }
 
+interface ExtractConfig {
+  readonly model: ExtractOptions['model'];
+  readonly extractors: ReadonlyMap<string, ExtractorSpec>;
+  readonly maxOutputBytes: number;
+  readonly exposeToModel: boolean;
+}
+
+function checkExtractOptions(extract: unknown): ExtractConfig | undefined {
+  if (extract === undefined) {
+    return undefined;
+  }
+  if (!isPlainObject(extract)) {
+    invalidOptions('extract must be an object');
+  }
+  const { model, extractors, maxOutputBytes, exposeToModel } = extract;
+  if (typeof model !== 'function') {
+    invalidOptions('extract.model must be a function');
+  }
+  if (!Array.isArray(extractors)) {
+    invalidOptions('extract.extractors must be an array');
+  }
+  const specs = new Map<string, ExtractorSpec>();
+  extractors.forEach((extractor: unknown, index: number) => {
+    const spec = extractorSpec(extractor);
+    if (spec === undefined) {
+      invalidOptions(`extract.extractors[${index}] was not created by defineExtractor()`);
+    }
+    if (specs.has(spec.name)) {
+      invalidOptions(`two extractors are named '${spec.name}'`);
+    }
+    specs.set(spec.name, spec);
+  });
+  const limit = maxOutputBytes ?? DEFAULT_MAX_OUTPUT_BYTES;
+  if (typeof limit !== 'number' || !Number.isInteger(limit) || limit < 1 || limit > 1_048_576) {
+    invalidOptions('extract.maxOutputBytes must be an integer from 1 to 1048576');
+  }
+  const expose = exposeToModel ?? true;
+  if (typeof expose !== 'boolean') {
+    invalidOptions('extract.exposeToModel must be a boolean');
+  }
+  return {
+    model: model as ExtractOptions['model'],
+    extractors: specs,
+    maxOutputBytes: limit,
+    exposeToModel: expose,
+  };
+}
+
+function revealDescription(): ToolDescription {
+  return deepFreeze({
+    name: REVEAL_TOOL,
+    description:
+      'Show the content behind a reference such as {{ref:...}}. Revealing untrusted content means later actions that change state or send data may be blocked or need confirmation, so prefer passing references to tools or using ifc_extract.',
+    inputJsonSchema: {
+      type: 'object',
+      properties: { reference: { type: 'string', description: 'A reference token.' } },
+      required: ['reference'],
+      additionalProperties: false,
+    },
+    builtin: true,
+  });
+}
+
+function extractDescription(extractors: ReadonlyMap<string, ExtractorSpec>): ToolDescription {
+  const names = [...extractors.keys()];
+  const catalog = [...extractors.values()]
+    .map((spec) =>
+      spec.description === undefined ? spec.name : `${spec.name}: ${spec.description}`,
+    )
+    .join('; ');
+  return deepFreeze({
+    name: EXTRACT_TOOL,
+    description: `Ask a separate model, which has no tools, to answer a question about hidden content and return a small structured answer as a new reference. Extractors: ${catalog}.`,
+    inputJsonSchema: {
+      type: 'object',
+      properties: {
+        extractor: { type: 'string', enum: names },
+        input: {
+          anyOf: [
+            { type: 'string', description: 'A reference token.' },
+            { type: 'array', items: { type: 'string' }, minItems: 1 },
+          ],
+        },
+        question: { type: 'string' },
+      },
+      required: ['extractor', 'input'],
+      additionalProperties: false,
+    },
+    builtin: true,
+  });
+}
+
 interface DenialFields {
+  readonly kind?: AuditRecord['kind'];
   readonly tool: string;
   readonly toolCallId: string | undefined;
   readonly effect: Effect | undefined;
@@ -298,7 +469,17 @@ export function createSession(options: SessionOptions): Session {
   if (!isPlainObject(options)) {
     invalidOptions('options must be an object');
   }
-  const { tools, policies, principal, confirm, initialContext, now } = options;
+  const {
+    tools,
+    policies,
+    principal,
+    hideUntrusted,
+    confirm,
+    extract,
+    exposeReveal,
+    initialContext,
+    now,
+  } = options;
 
   if (!Array.isArray(tools)) {
     invalidOptions('tools must be an array');
@@ -340,14 +521,25 @@ export function createSession(options: SessionOptions): Session {
   if (principal !== undefined && (typeof principal !== 'string' || principal.length === 0)) {
     invalidOptions('principal must be a non-empty string');
   }
+  const hide = hideUntrusted ?? true;
+  if (typeof hide !== 'boolean') {
+    invalidOptions('hideUntrusted must be a boolean');
+  }
+  const revealEnabled = exposeReveal ?? hide;
+  if (typeof revealEnabled !== 'boolean') {
+    invalidOptions('exposeReveal must be a boolean');
+  }
   if (confirm !== undefined && typeof confirm !== 'function') {
     invalidOptions('confirm must be a function');
   }
+  const extraction = checkExtractOptions(extract);
+  const extractEnabled = extraction?.exposeToModel === true;
   if (now !== undefined && typeof now !== 'function') {
     invalidOptions('now must be a function');
   }
 
   const sessionId = newSessionId();
+  const store = createReferenceStore(sessionId);
   let contextLabel: Label = initialContext === undefined ? PUBLIC_TRUSTED : toLabel(initialContext);
   const records: AuditRecord[] = [];
   let seq = 0;
@@ -378,7 +570,7 @@ export function createSession(options: SessionOptions): Session {
 
   function deniedResult(fields: DenialFields): CallDenied {
     const audit = writeRecord({
-      kind: 'tool-call',
+      kind: fields.kind ?? 'tool-call',
       tool: fields.tool,
       toolCallId: fields.toolCallId,
       effect: fields.effect,
@@ -417,6 +609,218 @@ export function createSession(options: SessionOptions): Session {
     });
   }
 
+  /** Replace untrusted nodes with references and compute what the model sees. */
+  function render(node: OutputNode): { readonly json: JsonValue; readonly visible: Label } {
+    if (!hide || node.subtree.integrity === 'trusted') {
+      return { json: node.json, visible: node.subtree };
+    }
+    if (node.label.integrity === 'untrusted') {
+      return { json: store.put(node.json, node.subtree), visible: PUBLIC_TRUSTED };
+    }
+    let visible = node.label;
+    if (node.items !== undefined) {
+      const items = node.items.map((child) => {
+        const rendered = render(child);
+        visible = joinTwo(visible, rendered.visible);
+        return rendered.json;
+      });
+      return { json: Object.freeze(items), visible };
+    }
+    const entries = (node.entries ?? []).map(([key, child]) => {
+      const rendered = render(child);
+      visible = joinTwo(visible, rendered.visible);
+      return [key, rendered.json] as const;
+    });
+    return { json: Object.freeze(objectFromEntries(entries)), visible };
+  }
+
+  function revealStored(stored: StoredValue, toolCallId: string | undefined): AuditRecord {
+    const before = contextLabel;
+    contextLabel = joinTwo(contextLabel, stored.label);
+    return writeRecord({
+      kind: 'reveal',
+      tool: REVEAL_TOOL,
+      toolCallId,
+      effect: undefined,
+      argumentLabels: Object.freeze({ reference: stored.label }),
+      contextLabel: before,
+      decision: 'allow',
+      confirmation: 'not-required',
+      decidedBy: null,
+      code: null,
+      reason: null,
+      evaluations: NO_EVALUATIONS,
+    });
+  }
+
+  function callReveal(args: unknown, toolCallId: string | undefined): CallResult {
+    const base = {
+      kind: 'reveal' as const,
+      tool: REVEAL_TOOL,
+      toolCallId,
+      effect: undefined,
+      argumentLabels: EMPTY_LABELS,
+      contextLabel,
+      decidedBy: 'runtime',
+      confirmation: 'not-required' as const,
+      evaluations: NO_EVALUATIONS,
+    };
+    const reference = builtinArguments(args)?.reference;
+    if (typeof reference !== 'string') {
+      return deniedResult({
+        ...base,
+        code: 'INVALID_ARGUMENTS',
+        reason: 'ifc_reveal needs a reference string',
+      });
+    }
+    const lookup = store.lookupToken(reference);
+    if (!lookup.ok) {
+      return deniedResult({ ...base, code: lookup.code, reason: lookup.reason });
+    }
+    const audit = revealStored(lookup.stored, toolCallId);
+    return Object.freeze({
+      status: 'ok',
+      tool: REVEAL_TOOL,
+      modelView: lookup.stored.value,
+      audit,
+      output: lookup.stored.value,
+      label: lookup.stored.label,
+    });
+  }
+
+  async function runExtract(
+    request: unknown,
+    signal: AbortSignal | undefined,
+    toolCallId: string | undefined,
+  ): Promise<CallResult> {
+    const callContext = contextLabel;
+    if (signal?.aborted) {
+      throw signal.reason;
+    }
+    const base = {
+      kind: 'extract' as const,
+      tool: EXTRACT_TOOL,
+      toolCallId,
+      effect: undefined,
+      contextLabel: callContext,
+      decidedBy: 'runtime',
+      confirmation: 'not-required' as const,
+      evaluations: NO_EVALUATIONS,
+    };
+    const invalidRequest = (reason: string): CallDenied =>
+      deniedResult({ ...base, argumentLabels: EMPTY_LABELS, code: 'INVALID_ARGUMENTS', reason });
+
+    if (!isPlainObject(request)) {
+      return invalidRequest('ifc_extract needs an object with extractor and input');
+    }
+    const { extractor: extractorName, input, question } = request;
+    if (question !== undefined && typeof question !== 'string') {
+      return invalidRequest('question must be a string');
+    }
+    const spec =
+      typeof extractorName === 'string' ? extraction?.extractors.get(extractorName) : undefined;
+    if (extraction === undefined || spec === undefined) {
+      return deniedResult({
+        ...base,
+        argumentLabels: EMPTY_LABELS,
+        code: 'UNKNOWN_EXTRACTOR',
+        reason: 'there is no extractor with this name',
+      });
+    }
+    const single = typeof input === 'string';
+    const tokens: unknown[] | undefined = single
+      ? [input]
+      : Array.isArray(input) && input.length > 0
+        ? input
+        : undefined;
+    if (tokens === undefined || !tokens.every((token) => typeof token === 'string')) {
+      return invalidRequest('input must be a reference or a non-empty array of references');
+    }
+    const stored: StoredValue[] = [];
+    for (const token of tokens as string[]) {
+      const lookup = store.lookupToken(token);
+      if (!lookup.ok) {
+        return deniedResult({
+          ...base,
+          argumentLabels: EMPTY_LABELS,
+          code: lookup.code,
+          reason: lookup.reason,
+        });
+      }
+      stored.push(lookup.stored);
+    }
+
+    const inputLabel = joinAll(stored.map((item) => item.label));
+    const argumentLabels: Readonly<Record<string, Label>> = Object.freeze(
+      question === undefined ? { input: inputLabel } : { input: inputLabel, question: callContext },
+    );
+    const resultLabel = joinTwo(inputLabel, callContext);
+    const failure = (code: DenialCode, reason: string): CallDenied =>
+      deniedResult({ ...base, argumentLabels, code, reason });
+
+    const modelInput: JsonValue = single
+      ? (stored[0] as StoredValue).value
+      : Object.freeze(stored.map((item) => item.value));
+    let answer: unknown;
+    try {
+      answer = await extraction.model(
+        Object.freeze({
+          instructions: spec.instructions,
+          question,
+          input: modelInput,
+          schema: spec.schema,
+          jsonSchema: standardJsonSchema(spec.schema),
+          signal,
+        }),
+      );
+    } catch {
+      return failure('EXTRACT_FAILED', 'the extraction model failed');
+    }
+    const validated = await validateWith(spec.schema, answer);
+    if (!validated.ok) {
+      return failure(
+        'EXTRACT_INVALID_OUTPUT',
+        `the answer does not match the schema of extractor '${spec.name}'`,
+      );
+    }
+    let tree: OutputNode;
+    try {
+      tree = buildOutputTree(validated.value, resultLabel, resultLabel);
+    } catch {
+      return failure('EXTRACT_INVALID_OUTPUT', 'the answer is not JSON-compatible');
+    }
+    if (utf8Length(JSON.stringify(tree.json)) > extraction.maxOutputBytes) {
+      return failure(
+        'EXTRACT_OUTPUT_TOO_LARGE',
+        `the answer is larger than ${extraction.maxOutputBytes} bytes`,
+      );
+    }
+
+    const audit = writeRecord({
+      kind: 'extract',
+      tool: EXTRACT_TOOL,
+      toolCallId,
+      effect: undefined,
+      argumentLabels,
+      contextLabel: callContext,
+      decision: 'allow',
+      confirmation: 'not-required',
+      decidedBy: null,
+      code: null,
+      reason: null,
+      evaluations: NO_EVALUATIONS,
+    });
+    // Stored values are always untrusted, so the answer is too: it stays hidden.
+    return Object.freeze({
+      status: 'ok',
+      tool: EXTRACT_TOOL,
+      modelView: store.put(tree.json, tree.subtree),
+      audit,
+      output: tree.json,
+      label: tree.subtree,
+    });
+  }
+
   async function callTool(
     name: string,
     args: unknown,
@@ -431,6 +835,12 @@ export function createSession(options: SessionOptions): Session {
     }
 
     const toolName = typeof name === 'string' ? name : String(name);
+    if (toolName === REVEAL_TOOL && revealEnabled) {
+      return callReveal(args, toolCallId);
+    }
+    if (toolName === EXTRACT_TOOL && extractEnabled) {
+      return runExtract(builtinArguments(args), signal, toolCallId);
+    }
     const spec = specs.get(toolName);
     const base = { toolCallId, contextLabel: callContext, evaluations: NO_EVALUATIONS };
     if (spec === undefined) {
@@ -453,7 +863,9 @@ export function createSession(options: SessionOptions): Session {
       confirmation: 'not-required' as const,
     };
 
-    const resolved = resolveArguments(args, callContext);
+    const resolved = resolveArguments(args, callContext, (text) =>
+      store.resolveString(text, callContext),
+    );
     if (!resolved.ok) {
       return deniedResult({
         ...known,
@@ -463,25 +875,8 @@ export function createSession(options: SessionOptions): Session {
       });
     }
 
-    let input: unknown;
-    let valid = false;
-    try {
-      let result: unknown = spec.input['~standard'].validate(resolved.value);
-      if (isThenable(result)) {
-        result = await result;
-      }
-      if (
-        typeof result === 'object' &&
-        result !== null &&
-        !(result as { issues?: unknown }).issues
-      ) {
-        input = (result as { value?: unknown }).value;
-        valid = true;
-      }
-    } catch {
-      valid = false;
-    }
-    if (!valid) {
+    const validated = await validateWith(spec.input, resolved.value);
+    if (!validated.ok) {
       return deniedResult({
         ...known,
         argumentLabels: EMPTY_LABELS,
@@ -489,6 +884,7 @@ export function createSession(options: SessionOptions): Session {
         reason: `arguments do not match the input schema of tool '${spec.name}'`,
       });
     }
+    const input = validated.value;
 
     const argumentNames = isPlainObject(input) ? Object.keys(input) : [...resolved.labels.keys()];
     const argumentLabels: Readonly<Record<string, Label>> = Object.freeze(
@@ -602,22 +998,67 @@ export function createSession(options: SessionOptions): Session {
 
     const declared = declaredOutputLabel(spec, input, output, argumentLabels, callContext);
     const floor = joinAll([callContext, ...Object.values(argumentLabels)]);
-    let tree: ReturnType<typeof buildOutputTree>;
+    let tree: OutputNode;
     try {
       tree = buildOutputTree(output, declared, floor);
     } catch (error) {
       return failedResult(spec.name, 'OUTPUT_NOT_JSON', error, audit);
     }
 
-    contextLabel = joinTwo(contextLabel, tree.subtree);
+    const rendered = render(tree);
+    contextLabel = joinTwo(contextLabel, rendered.visible);
     return Object.freeze({
       status: 'ok',
       tool: spec.name,
-      modelView: tree.json,
+      modelView: rendered.json,
       audit,
       output: tree.json,
       label: tree.subtree,
     });
+  }
+
+  function lookupOrThrow(reference: string): StoredValue {
+    const lookup = store.lookupToken(reference);
+    if (!lookup.ok) {
+      throw new IfcError(lookup.code, lookup.reason);
+    }
+    return lookup.stored;
+  }
+
+  function reveal(reference: string): Labeled<JsonValue> {
+    const lookup = store.lookupToken(reference);
+    if (!lookup.ok) {
+      deniedResult({
+        kind: 'reveal',
+        tool: REVEAL_TOOL,
+        toolCallId: undefined,
+        effect: undefined,
+        argumentLabels: EMPTY_LABELS,
+        contextLabel,
+        code: lookup.code,
+        reason: lookup.reason,
+        decidedBy: 'runtime',
+        confirmation: 'not-required',
+        evaluations: NO_EVALUATIONS,
+      });
+      throw new IfcError(lookup.code, lookup.reason);
+    }
+    revealStored(lookup.stored, undefined);
+    return labeled(lookup.stored.value, lookup.stored.label);
+  }
+
+  function resolve(reference: string): Labeled<JsonValue> {
+    const stored = lookupOrThrow(reference);
+    return labeled(stored.value, stored.label);
+  }
+
+  function extractFromHost(
+    request: ExtractRequest,
+    callOptions?: CallOptions,
+  ): Promise<CallResult> {
+    const toolCallId =
+      typeof callOptions?.toolCallId === 'string' ? callOptions.toolCallId : undefined;
+    return runExtract(request, callOptions?.signal, toolCallId);
   }
 
   function observe(seen: Label): void {
@@ -625,19 +1066,24 @@ export function createSession(options: SessionOptions): Session {
   }
 
   function describeTools(): readonly ToolDescription[] {
-    return Object.freeze(
-      [...specs.values()].map((spec) =>
-        Object.freeze({
-          name: spec.name,
-          description: spec.description,
-          inputJsonSchema:
-            spec.inputJsonSchema === undefined
-              ? standardJsonSchema(spec.input)
-              : deepFreeze(structuredClone(spec.inputJsonSchema)),
-          builtin: false,
-        }),
-      ),
+    const described: ToolDescription[] = [...specs.values()].map((spec) =>
+      Object.freeze({
+        name: spec.name,
+        description: spec.description,
+        inputJsonSchema:
+          spec.inputJsonSchema === undefined
+            ? standardJsonSchema(spec.input)
+            : deepFreeze(structuredClone(spec.inputJsonSchema)),
+        builtin: false,
+      }),
     );
+    if (revealEnabled) {
+      described.push(revealDescription());
+    }
+    if (extractEnabled) {
+      described.push(extractDescription(extraction.extractors));
+    }
+    return Object.freeze(described);
   }
 
   return Object.freeze({
@@ -652,6 +1098,9 @@ export function createSession(options: SessionOptions): Session {
     },
     callTool,
     observe,
+    reveal,
+    extract: extractFromHost,
+    resolve,
     describeTools,
   });
 }

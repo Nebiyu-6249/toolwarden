@@ -15,3 +15,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Deterministic policy engine with `allow`, `deny`, `confirm`, `definePolicy` and the built-in policies `trustedAction`, `noExfiltration` and `argumentIntegrity`.
 - Sessions with a context label, a confirmation hook, a frozen audit log and tool descriptions: `createSession`.
 - Typed errors: `IfcError` with stable error codes.
+- Variable hiding: untrusted output is replaced with opaque references in the model view, and references in arguments are resolved with their stored labels.
+- `session.reveal`, `session.resolve` and the built-in tool `ifc_reveal`.
+- Quarantined extraction with `defineExtractor`, `session.extract` and the built-in tool `ifc_extract`.
