@@ -1,0 +1,69 @@
+{
+  "name": "toolwarden",
+  "version": "0.0.0",
+  "description": "Information-flow control for TypeScript AI agents: labels, deterministic tool-call policies and variable hiding against prompt injection.",
+  "keywords": [
+    "ai",
+    "agent",
+    "llm",
+    "prompt-injection",
+    "information-flow-control",
+    "ifc",
+    "security",
+    "tool-calling",
+    "mcp",
+    "ai-sdk"
+  ],
+  "homepage": "https://github.com/Nebiyu-6249/toolwarden#readme",
+  "bugs": {
+    "url": "https://github.com/Nebiyu-6249/toolwarden/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Nebiyu-6249/toolwarden.git"
+  },
+  "license": "MIT",
+  "author": "Nebiyu Amtec",
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "types": "./dist/index.d.ts",
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE",
+    "CHANGELOG.md"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "clean": "node --input-type=module -e \"import { rmSync } from 'node:fs'; rmSync('dist', { recursive: true, force: true });\"",
+    "build": "npm run clean && tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.build.json --noEmit && tsc -p tsconfig.json",
+    "lint": "biome check .",
+    "lint:fix": "biome check --write .",
+    "test": "vitest run",
+    "test:coverage": "vitest run --coverage",
+    "check:package": "publint --strict && attw --pack . --profile esm-only",
+    "check": "npm run lint && npm run typecheck && npm run build && npm run test:coverage && npm run check:package",
+    "prepack": "npm run build"
+  },
+  "devDependencies": {
+    "@arethetypeswrong/cli": "0.18.5",
+    "@biomejs/biome": "2.6.10",
+    "@types/node": "22.20.7",
+    "@vitest/coverage-v8": "5.1.2",
+    "fast-check": "4.11.0",
+    "publint": "0.3.25",
+    "typescript": "7.0.2",
+    "vite": "8.4.2",
+    "vitest": "5.1.2"
+  }
+}
