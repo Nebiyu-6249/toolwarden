@@ -6,7 +6,7 @@ export default defineConfig({
     environment: 'node',
     coverage: {
       provider: 'v8',
-      include: ['src/core/**/*.ts'],
+      include: ['src/**/*.ts'],
       reporter: ['text', 'lcov'],
       thresholds: {
         lines: 90,

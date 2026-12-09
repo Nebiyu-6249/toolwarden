@@ -31,6 +31,18 @@
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
     },
+    "./loop": {
+      "types": "./dist/adapters/loop/index.d.ts",
+      "default": "./dist/adapters/loop/index.js"
+    },
+    "./ai-sdk": {
+      "types": "./dist/adapters/ai-sdk/index.d.ts",
+      "default": "./dist/adapters/ai-sdk/index.js"
+    },
+    "./mcp": {
+      "types": "./dist/adapters/mcp/index.d.ts",
+      "default": "./dist/adapters/mcp/index.js"
+    },
     "./package.json": "./package.json"
   },
   "types": "./dist/index.d.ts",
@@ -58,8 +70,10 @@
   "devDependencies": {
     "@arethetypeswrong/cli": "0.18.5",
     "@biomejs/biome": "2.6.10",
+    "@modelcontextprotocol/sdk": "1.32.2",
     "@types/node": "22.20.7",
     "@vitest/coverage-v8": "5.1.2",
+    "ai": "7.1.2",
     "arktype": "3.0.5",
     "fast-check": "4.11.0",
     "publint": "0.3.25",

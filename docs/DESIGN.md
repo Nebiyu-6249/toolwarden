@@ -749,7 +749,70 @@ Read against `@modelcontextprotocol/sdk` 1.32.2 type definitions and the MCP spe
   - The server label is joined with the propagated label, so it can never be less restrictive than the call that produced it.
   - A missing or malformed `_meta.ifc` falls back to the tool's configured `outputLabel`, default `⊤`.
 
-  The helper that sets `_meta.ifc` and any feature flag that gates it were not found in what I read. I will confirm both against a pinned commit before Phase 4.
+  Confirmed in Phase 4 against `main` at commit `0f01201313c2858dd127010aa04262747054463c` (2026-12-04): `pkg/github/ifc_labels.go` sets `result.Meta["ifc"]` through `setIFCLabel`. It runs only for results that are not errors, and only when the feature flag `ifc_labels` is enabled. The flag is off by default and is enabled with `--features ifc_labels` (or the `X-MCP-Features` header on the HTTP transport). The JSON key `_meta` is inferred from the Go SDK's `CallToolResult.Meta` field and its doc comment. It was not read from the Go SDK source.
+
+### 8.4 Adapter API as built (Phase 4)
+
+The adapter signatures were left open in Phase 0. These are the signatures as built. Each is a new public API surface.
+
+`toolwarden/loop`:
+
+```ts
+export interface ToolCallInput { readonly id: string; readonly name: string; readonly arguments: unknown }
+export interface ToolCallOutcome { readonly id: string; readonly result: CallResult; readonly content: string; readonly isError: boolean }
+export interface RunOptions { readonly signal?: AbortSignal }
+export function modelViewText(view: JsonValue): string;
+export function runToolCalls(session: Session, calls: readonly ToolCallInput[], options?: RunOptions): Promise<ToolCallOutcome[]>;
+export function openAIChatTools(session: Session): OpenAIChatTool[];
+export function runOpenAIChatToolCalls(session: Session, toolCalls: readonly OpenAIChatToolCallLike[] | null | undefined, options?: RunOptions): Promise<OpenAIChatToolMessage[]>;
+export function openAIResponsesTools(session: Session): OpenAIResponsesTool[];
+export function runOpenAIResponsesFunctionCalls(session: Session, output: readonly unknown[], options?: RunOptions): Promise<OpenAIResponsesFunctionCallOutput[]>;
+export function anthropicTools(session: Session): AnthropicTool[];
+export function runAnthropicToolUses(session: Session, content: readonly unknown[], options?: RunOptions): Promise<AnthropicToolResultBlock[]>;
+```
+
+- Calls run one after another, in the order the model made them, because each call can change the context label.
+- Tool result text is the model view: strings as they are, anything else as JSON. Anthropic results set `is_error: true` for denied and failed calls.
+- OpenAI Responses tools are emitted with `strict: false`, because strict mode rejects schemas with optional properties.
+
+`toolwarden/ai-sdk`:
+
+```ts
+export function fromAiSdkTools(
+  tools: Readonly<Record<string, AiSdkToolLike>>,
+  labels: Readonly<Record<string, AiSdkToolLabels>>,
+): AiSdkBridge;
+export interface AiSdkToolLabels { effect; outputLabel?; sink?; inputJsonSchema? }
+export interface AiSdkBridge {
+  readonly tools: readonly Tool[];                                   // for createSession
+  bind(session: Session): Record<string, GuardedAiSdkTool>;          // for generateText / streamText
+}
+```
+
+- The bridge has two steps because the session needs its tools at creation, and the AI SDK tools need the session.
+- Only tools named in `labels` are kept. Provider-executed tools and tools without `execute` are rejected.
+- Wrapped tools give the AI SDK a pass-through Standard Schema that carries the original JSON Schema. Without it, the AI SDK would validate the model's input against the original schema before `execute` runs, and a reference token in place of an email address or a number would fail there. The session resolves references and then validates with the original schema: through `~standard`, or an AI SDK `Schema`'s `validate`, else denied (D7). Checked in the installed `@ai-sdk/provider-utils` 5.0.89: `asSchema` sends any Standard Schema whose vendor is not `zod` through `standardSchema()`, which calls `~standard.jsonSchema.input({ target: 'draft-07' })` and `~standard.validate`.
+- The AI SDK's own `execute` options (`messages`, `context` and others) are forwarded to the original `execute`.
+- `needsApproval`, `toModelOutput` and `outputSchema` are dropped. Bridging `confirm` to the AI SDK's `toolApproval` is not done in v0.1. The session's `confirm` handler runs inside `execute`.
+
+`toolwarden/mcp`:
+
+```ts
+export function fromMcpClient(options: McpToolsOptions): Tool[];
+export interface McpToolsOptions {
+  readonly client: McpClientLike;
+  readonly clientApi?: 'v1' | 'v2';            // default 'v1'
+  readonly tools: Readonly<Record<string, McpToolLabels>>;
+  readonly listedTools?: readonly McpListedTool[];
+  readonly namePrefix?: string;
+  readonly serverLabels?: 'github-ifc';
+  readonly privateReaders?: readonly string[];  // required with serverLabels
+}
+export interface McpToolLabels { effect; outputLabel?; sink?; input?: StandardSchemaV1; description?; inputJsonSchema? }
+```
+
+- `clientApi` exists because the v1 SDK's `callTool(params, resultSchema?, options?)` and the v2 client's `callTool(params, options?)` take their options in different positions. The default `'v1'` call order also works with a v2 client, which then does not receive the abort signal.
+- Arguments are validated by the optional `input` schema. Otherwise any object is accepted and the server validates its own arguments.
 
 ## 9. Test and evaluation plan
 

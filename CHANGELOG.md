@@ -18,3 +18,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Variable hiding: untrusted output is replaced with opaque references in the model view, and references in arguments are resolved with their stored labels.
 - `session.reveal`, `session.resolve` and the built-in tool `ifc_reveal`.
 - Quarantined extraction with `defineExtractor`, `session.extract` and the built-in tool `ifc_extract`.
+- `toolwarden/loop`: helpers for hand-written loops with OpenAI Chat Completions, OpenAI Responses and Anthropic Messages tool calls.
+- `toolwarden/ai-sdk`: `fromAiSdkTools`, which routes Vercel AI SDK tools through a session.
+- `toolwarden/mcp`: `fromMcpClient`, which exposes chosen MCP server tools through a session and can map GitHub MCP server IFC labels.
