@@ -5,7 +5,13 @@
     "noEmit": true,
     "isolatedDeclarations": false,
     "skipLibCheck": true,
-    "types": ["node"]
+    "types": ["node"],
+    "paths": {
+      "toolwarden": ["./src/index.ts"],
+      "toolwarden/loop": ["./src/adapters/loop/index.ts"],
+      "toolwarden/ai-sdk": ["./src/adapters/ai-sdk/index.ts"],
+      "toolwarden/mcp": ["./src/adapters/mcp/index.ts"]
+    }
   },
-  "include": ["src", "test", "vitest.config.ts"]
+  "include": ["src", "test", "eval", "examples", "vitest.config.ts"]
 }

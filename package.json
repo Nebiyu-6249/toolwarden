@@ -63,6 +63,7 @@
     "lint:fix": "biome check --write .",
     "test": "vitest run",
     "test:coverage": "vitest run --coverage",
+    "eval": "vitest run --config eval/vitest.config.ts",
     "check:package": "publint --strict && attw --pack . --profile esm-only",
     "check": "npm run lint && npm run typecheck && npm run build && npm run test:coverage && npm run check:package",
     "prepack": "npm run build"
