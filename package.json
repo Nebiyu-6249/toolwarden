@@ -1,6 +1,6 @@
 {
   "name": "toolwarden",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "Information-flow control for TypeScript AI agents: labels, deterministic tool-call policies and variable hiding against prompt injection.",
   "keywords": [
     "ai",

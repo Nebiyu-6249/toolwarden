@@ -6,8 +6,7 @@ toolwarden is a security library, so reports of weaknesses are welcome.
 
 | Version | Supported |
 | --- | --- |
-| 0.1.x | Yes, once released |
-| 0.0.x | No (development only, not published) |
+| 0.1.x | Yes |
 
 While toolwarden is at 0.x, only the latest minor release line receives security fixes.
 

@@ -2,11 +2,9 @@
 
 Information-flow control for TypeScript AI agents. toolwarden labels every value that enters your agent from a tool as trusted or untrusted, and records who may read it. It tracks those labels through the agent loop, and checks every tool call against deterministic policies before the tool runs. Untrusted tool output can be hidden from the planning model behind opaque references, so injected text cannot steer what the agent does, while the agent can still pass that data to other tools. It has zero runtime dependencies, works with any agent loop, and has adapters for hand-written loops, the Vercel AI SDK and MCP clients.
 
-**Status:** pre-release (0.0.0). The API is designed and implemented, but not yet published to npm. Until 0.1.0 is out, install from source.
+**Status:** 0.1.0, the first release. While the version is 0.x, minor releases may contain breaking changes. See [Versioning](#versioning).
 
 ## Install
-
-After 0.1.0 is published:
 
 ```sh
 npm install toolwarden
