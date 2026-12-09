@@ -1,6 +1,6 @@
 # `toolwarden` design
 
-Status: approved at the end of Phase 0 (2026-12-09). Nothing here is implemented yet. Changes to the public API in section 7 need the owner's approval.
+Status: approved at the end of Phase 0 (2026-12-09) and implemented in Phases 2 to 4. Implementation notes and deviations are recorded in the relevant sections. Changes to the public API in section 7 need the owner's approval.
 
 ## 1. The problem
 

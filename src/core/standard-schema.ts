@@ -9,6 +9,7 @@ export interface StandardTypedV1<Input = unknown, Output = Input> {
   readonly '~standard': StandardTypedV1.Props<Input, Output>;
 }
 
+/** Types used by {@link StandardTypedV1}. */
 export declare namespace StandardTypedV1 {
   interface Props<Input = unknown, Output = Input> {
     readonly version: 1;
@@ -35,6 +36,7 @@ export interface StandardSchemaV1<Input = unknown, Output = Input> {
   readonly '~standard': StandardSchemaV1.Props<Input, Output>;
 }
 
+/** Types used by {@link StandardSchemaV1}, including validation results and type inference helpers. */
 export declare namespace StandardSchemaV1 {
   interface Props<Input = unknown, Output = Input> extends StandardTypedV1.Props<Input, Output> {
     readonly validate: (
@@ -79,6 +81,7 @@ export interface StandardJSONSchemaV1<Input = unknown, Output = Input> {
   readonly '~standard': StandardJSONSchemaV1.Props<Input, Output>;
 }
 
+/** Types used by {@link StandardJSONSchemaV1}, including the JSON Schema converter options. */
 export declare namespace StandardJSONSchemaV1 {
   interface Props<Input = unknown, Output = Input> extends StandardTypedV1.Props<Input, Output> {
     readonly jsonSchema: StandardJSONSchemaV1.Converter;
