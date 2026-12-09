@@ -23,7 +23,7 @@ npm generates provenance automatically for trusted publishing from a public repo
 
 ## One-time setup
 
-1. **GitHub environment (recommended).** In the repository settings, under Environments, create `npm-release`. Add yourself as a required reviewer so that a pushed tag waits for your click before anything reaches npm. Optionally limit its deployment tags to `v*.*.*`. If you skip this, GitHub creates the environment without protection on the first run.
+1. **GitHub environment.** The environment `npm-release` has the owner as its only required reviewer, allows deployments only from tags matching `v*.*.*`, and does not let administrators bypass the review. A pushed tag therefore waits for the owner's approval before anything reaches npm. Without this environment, GitHub would create it on the first run with no protection.
 
 2. **Trusted publisher.** Configure it once, on npmjs.com or with the CLI. Both need 2FA on your account.
 

@@ -2,7 +2,7 @@
 
 Information-flow control for TypeScript AI agents. toolwarden labels every value that enters your agent from a tool as trusted or untrusted, and records who may read it. It tracks those labels through the agent loop, and checks every tool call against deterministic policies before the tool runs. Untrusted tool output can be hidden from the planning model behind opaque references, so injected text cannot steer what the agent does, while the agent can still pass that data to other tools. It has zero runtime dependencies, works with any agent loop, and has adapters for hand-written loops, the Vercel AI SDK and MCP clients.
 
-**Status:** 0.1.0, the first release. While the version is 0.x, minor releases may contain breaking changes. See [Versioning](#versioning).
+**Status:** early release (0.x). While the version is 0.x, minor releases may contain breaking changes. See [Versioning](#versioning). Release notes are on [GitHub Releases](https://github.com/Nebiyu-6249/toolwarden/releases) and in the [changelog](CHANGELOG.md).
 
 ## Install
 
@@ -63,7 +63,7 @@ A label has two parts:
 
 `label({ integrity, readers })` creates one. Joining labels (`joinLabels`) gives untrusted if any input is untrusted, and the intersection of the reader sets. These are the laws of a lattice, and property tests check them.
 
-Data that enters the session gets the label its tool declares. A tool without an `outputLabel` produces untrusted data that no one may read, which is the safest default. Inside an output, `labeled(value, label)` gives a part of the output its own label.
+Data that enters the session gets the label its tool declares, joined with the context label and the labels of the call's arguments, so a tool's output is never less restrictive than what went into the call. A tool without an `outputLabel` produces untrusted data that no one may read, which is the safest default. Inside an output, `labeled(value, label)` gives a part of the output its own label.
 
 ### Sessions and the context label
 
@@ -116,8 +116,8 @@ With `hideUntrusted: true`, the default, untrusted parts of a tool's output are 
 
 The model can also use two built-in tools:
 
-- `ifc_reveal` shows the hidden content to the model, and taints the context.
-- `ifc_extract` asks a separate model that you supply, which has no tools, to answer a question about hidden content with a small typed answer that matches a schema you chose in advance (`defineExtractor`). The answer stays labeled with its inputs and comes back as a new reference.
+- `ifc_reveal` shows the hidden content to the model, and taints the context. It is offered while hiding is on; set `exposeReveal` to change that.
+- `ifc_extract` is offered when you configure `extract`. It asks a separate model that you supply, which has no tools, to answer a question about hidden content with a small typed answer that matches a schema you chose in advance (`defineExtractor`). The answer stays labeled with its inputs and comes back as a new reference.
 
 Host code can call `session.reveal`, `session.extract` and `session.resolve` too. `resolve` reads hidden content without tainting the context, for example to show it in a UI.
 
@@ -217,6 +217,17 @@ Not in 0.1:
 ## Versioning
 
 toolwarden follows [semantic versioning](https://semver.org). While the version is 0.x, a breaking change bumps the minor version (0.1 to 0.2), and a fix or addition bumps the patch version. The public API is everything exported from the package entry points, including option names and defaults, the shape of labels, decisions and audit records, and error codes. The reference token format is documented as opaque and may change in any minor release.
+
+## Verifying releases
+
+From 0.1.1 on, every release is built by the [release workflow](.github/workflows/release.yml) from a tagged commit on `main` and published with npm trusted publishing, so no npm token is involved. Each version carries an npm provenance attestation that links the tarball to the commit and the workflow run that built it. The workflow only stages the version on npm; it goes live after the maintainer approves it with two-factor authentication.
+
+To check a release:
+
+- In a project that has toolwarden installed, run `npm audit signatures`. It verifies the registry signatures of the installed packages, and the provenance attestations of those that have one. toolwarden should be counted among the packages with verified attestations.
+- On npmjs.com, the version's page shows a provenance section with the source commit and the workflow run.
+
+0.1.0 was published by hand before the release workflow existed. It has a registry signature but no provenance attestation.
 
 ## Security
 

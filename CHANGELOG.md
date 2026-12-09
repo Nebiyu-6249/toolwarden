@@ -6,6 +6,22 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-09
+
+Documentation and metadata only. There are no code or API changes.
+
+### Added
+
+- README section "Verifying releases": releases from 0.1.1 on carry npm provenance and are staged, then approved with 2FA, and can be checked with `npm audit signatures` or on npmjs.com. 0.1.0 has no provenance because it was published by hand.
+- Links to GitHub Releases and the changelog in the README.
+
+### Fixed
+
+- README: the status line no longer names a single version.
+- README: a tool's output label is joined with the context label and the call's argument labels, which the README did not say.
+- README: `ifc_reveal` is only offered while hiding is on, and `ifc_extract` only when `extract` is configured.
+- docs/RELEASING.md: the one-time setup now describes the `npm-release` environment as it is configured.
+
 ## [0.1.0] - 2026-12-09
 
 First release.
@@ -26,5 +42,6 @@ First release.
 - `toolwarden/mcp`: `fromMcpClient`, which exposes chosen MCP server tools through a session and can map the GitHub MCP server's IFC labels.
 - Documentation: README, threat model, design document and evaluation report.
 
-[Unreleased]: https://github.com/Nebiyu-6249/toolwarden/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/Nebiyu-6249/toolwarden/compare/v0.1.1...HEAD
+[0.1.1]: https://github.com/Nebiyu-6249/toolwarden/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/Nebiyu-6249/toolwarden/releases/tag/v0.1.0
